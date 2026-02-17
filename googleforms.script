@@ -1,0 +1,649 @@
+/**
+ * TangentCloud Full Automation Setup v1.1 (FULL REGENERATED - FIXED)
+ * ---------------------------------------------------------------
+ * What this script does (end-to-end):
+ * 1) Creates a client-ready Google Form with exact question titles (matching proposal automation)
+ * 2) Links the Form responses to a new Google Sheet
+ * 3) Creates a "Proposal Engine" sheet with formulas, scoring, tiering, narratives, and scope block
+ * 4) Adds conditional formatting (tier colors + HOT lead highlight)
+ * 5) Adds a menu in the Spreadsheet: TangentCloud -> Generate proposal (selected row / latest)
+ * 6) Generates a Google Doc proposal from a template, exports PDF, and writes URLs into Proposal Engine
+ *
+ * IMPORTANT:
+ * - Update TEMPLATE_DOC_ID and OUTPUT_FOLDER_ID before running.
+ * - Run setupEverything_Once() ONE time to create Form + Response Sheet + Proposal Engine.
+ */
+
+//////////////////// CONFIG ////////////////////
+const TEMPLATE_DOC_ID = "1e7LE2LYt6eapyjGq11xTL-10r-0DllLFa0LEmkySoPI";     // Google Doc template ID
+const OUTPUT_FOLDER_ID = "12rtB_nL3UTo92qDc3xmjK4Xbh_8Zyeti";       // Drive folder ID for generated proposals
+const SEND_EMAIL = false;
+const EMAIL_TO = "kamaraj.p@tangentcloud.in";
+
+const FORM_TITLE = "Enterprise Branding & Go-To-Market Strategy Discovery — TangentCloud.in";
+const RESPONSE_SHEET_NAME = "TangentCloud - Enterprise Discovery Responses";
+const FORM_SHEET_NAME = "Form Responses 1";
+const ENGINE_SHEET_NAME = "Proposal Engine";
+////////////////////////////////////////////////
+
+/**
+ * RUN THIS ONCE
+ * Creates the Form, links responses, builds Proposal Engine, and prints the links.
+ */
+function setupEverything_Once() {
+  if (!TEMPLATE_DOC_ID || TEMPLATE_DOC_ID.includes("PASTE_")) {
+    throw new Error("Please set TEMPLATE_DOC_ID in CONFIG.");
+  }
+  if (!OUTPUT_FOLDER_ID || OUTPUT_FOLDER_ID.includes("PASTE_")) {
+    throw new Error("Please set OUTPUT_FOLDER_ID in CONFIG.");
+  }
+
+  const result = createTangentCloudEnterpriseDiscoveryForm_(); // creates form + response sheet
+  const ss = SpreadsheetApp.openByUrl(result.responseSheetUrl);
+
+  // Build Proposal Engine sheet (formulas + formatting)
+  buildProposalEngine_(ss);
+
+  // SAVE for standalone simulation
+  PropertiesService.getScriptProperties().setProperty('LAST_SS_URL', result.responseSheetUrl);
+
+  Logger.log("=== SETUP COMPLETE ===");
+  Logger.log("⭐⭐⭐ NEW FORM URL (CLICK THIS): " + result.publicUrl);
+  Logger.log("Sheet URL: " + result.responseSheetUrl);
+
+}
+
+/**
+ * Creates the Google Form + links it to a responses spreadsheet.
+ * Returns {editUrl, publicUrl, responseSheetUrl}
+ */
+function createTangentCloudEnterpriseDiscoveryForm_() {
+  const form = FormApp.create(FORM_TITLE);
+  form.setDescription("Enterprise Discovery Form - Strategic Brand & Growth Audit\n\nEstimated time: 20-30 minutes.");
+  form.setCollectEmail(true);
+
+  // Link to Spreadsheet
+  const ss = SpreadsheetApp.create(RESPONSE_SHEET_NAME);
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+
+  // ---------- 1. Client Contact & Ownership ----------
+  addSection_(form, "1. Client Contact & Ownership", "Core business identity.");
+  addShort_(form, "Legal Entity Name", true, "e.g., Vaishale Prawn Hatchery Pvt Ltd");
+  addShort_(form, "Brand Name (if different)", true, "e.g., Vaishale");
+  addParagraph_(form, "What is your hatchery’s mission?", true, "Describe your core purpose.");
+  addShort_(form, "Annual PL Production Capacity", true, "e.g., 250 million PL/year");
+  addMCQ_(form, "Business Structure", true, ["Proprietorship","Partnership","Private Limited","Public Limited","Other"], "Private Limited");
+  addCheckbox_(form, "Primary Business Model", true, ["Prawn Hatchery","Broodstock Supplier","PL Distributor","Integrated Seafood Processor","Aquaculture Consultancy"], "Prawn Hatchery");
+  addCheckbox_(form, "Target Audience Segments", true, ["Small-Medium Farmers (<25 acres)","Large Commercial Farms (50+ acres)","Export Aggregators","Corporate Seafood Processors","Aquaculture Distributors"], "Small-Medium Farmers");
+
+  // ---------- 2. Export Status Gate ----------
+  const exportGate = addPageBreak_(form, "2. Export Status Gate", "International reach check.");
+  const exportQ = form.addMultipleChoiceItem().setTitle("Are you currently exporting?").setRequired(true);
+
+  // ---------- 3. Export Positioning (Hidden if No) ----------
+  const exportContent = addPageBreak_(form, "3. Export Positioning", "International strategy details.");
+  addParagraph_(form, "Target Export Countries", false, "e.g., Vietnam, USA, Thailand");
+  addMCQ_(form, "Do you export packaged PL internationally?", true, ["Yes","No"], "No");
+  addMCQ_(form, "Do you want SEO for Export Keywords?", true, ["Yes","No"], "Yes");
+
+  // ---------- 4. Strategic Positioning ----------
+  const strategicSection = addPageBreak_(form, "4. Strategic Positioning", "Value Proposition & Competitive Edge.");
+  addCheckbox_(form, "Which Brand Pillars best describe you?", true, ["Scientific Excellence","Reliability & Survival","Transparency & Traceability","Global Scale","Technical Advisory Support"], "Scientific Excellence");
+  addCheckbox_(form, "What is your primary competitive advantage?", true, ["Survival Rate","Disease Resistance","Price Advantage","Genetics Quality","Lab Testing Infrastructure","Certification & Compliance"], "Survival Rate");
+  addMCQ_(form, "Price Positioning", true, ["Low-Cost / Volume","Mid-Market","Premium","Ultra-Premium Scientific"], "Premium");
+  addMCQ_(form, "Are you open to repositioning as a Premium Scientific Brand?", true, ["Yes","No","Open to evaluation"], "Yes");
+
+  // ---------- 5. Brand Identity & Tone ----------
+  addPageBreak_(form, "5. Brand Identity & Visual Tone", "Logo and visual language.");
+  addMCQ_(form, "Preferred Brand Personality/Tone", true, ["Premium Scientific (Clean, Lab-inspired)","Modern Marine (Vibrant, Fresh)","Aggressive Growth (Bold, Corporate)","Farmer-Friendly & Trust-Based (Accessible, Warm)"], "Premium Scientific");
+  addMCQ_(form, "Logo Scope", true, ["Minor Refinement","Full Redesign","New Brand Creation"], "Full Redesign");
+  addCheckbox_(form, "Preferred Color Direction", true, ["Marine Blue spectrum","Clean White Minimal","Deep Navy & Silver","Aqua & Teal","Open to Expert Suggestion"], "Marine Blue spectrum");
+  addParagraph_(form, "Typography & Visual Feel", false, "Describe the 'feel' (e.g., bold, scientific, minimalist)");
+
+  // ---------- 6. Packaging & Branding Assets ----------
+  addPageBreak_(form, "6. Packaging & Branding Requirements", "Trust signals at the pond site.");
+  addMCQ_(form, "Current PL Transport Bag Branding", true, ["Plain (No Branding)","Logo Only","Full Printed Branding","Co-Branded with Dealer"], "Logo Only");
+  addCheckbox_(form, "Branding Objective for Packaging", true, ["Premium Visual Appeal","Anti-Counterfeit Protection","Batch Traceability","Export Compliance"], "Anti-Counterfeit Protection");
+  addMCQ_(form, "Do you require QR Code Batch Verification?", true, ["Yes","No"], "Yes");
+  addCheckbox_(form, "Print Assets Required", true, ["Brochure (A4 Trifold)","Corporate Profile Deck","Visiting Cards","Letterheads"], "Brochure");
+
+  // ---------- 7. Website & Digital Trust ----------
+  addPageBreak_(form, "7. Website Requirements", "Digital credibility infrastructure.");
+  addMCQ_(form, "Do you currently have a website?", true, ["Yes (Active)","Yes (Outdated)","No"], "No");
+  addCheckbox_(form, "Primary Website Sections Needed", true, ["Hatchery Infrastructure","Quality Assurance (QA)","Certifications","Batch Reports","Farmer Success Stories","Dealer Information"], "Hatchery Infrastructure");
+  addMCQ_(form, "Do you require Dealer Login Portal?", true, ["Yes","No"], "Yes");
+  addCheckbox_(form, "Languages Required", true, ["English","Tamil","Telugu","Hindi","Export Language (Specify)"], "English");
+
+  // ---------- 8. Sales Kit & Commercials ----------
+  addPageBreak_(form, "8. Marketing & Sales Kit", "Sales enablement & conversion assets.");
+  addMCQ_(form, "Do you have a structured price list?", true, ["Yes","No"], "Yes");
+  addMCQ_(form, "Do you offer dealer margins?", true, ["Yes","No"], "Yes");
+  addDropdown_(form, "Credit Policy Duration", true, ["Advance Only","7 Days","15 Days","30 Days","Case-by-Case"], "15 Days");
+  addParagraph_(form, "What is your core Value Proposition to a Dealer?", false, "e.g., higher survival = repeat customers");
+
+  // ---------- 9. Digital & Growth Inputs (Revenue Acceleration) ----------
+  addPageBreak_(form, "9. Digital & Growth Inputs", "Visibility and automation.");
+  addMCQ_(form, "Are you running paid ads (Google/FB)?", true, ["Yes","No"], "No");
+  addMCQ_(form, "Monthly Expected Lead Volume (Target)", true, ["<20","20-50","50-100","100+"], "20-50");
+
+  // ---------- 10. Digital Infrastructure Audit (ERP, CRM, AI) ----------
+  addPageBreak_(form, "10. Digital Transformation (Growth Tech)", "Systems to identify revenue leaks and scale.");
+  
+  addMCQ_(form, "Current Operations Management (ERP)", true, 
+          ["Manual / Excel-based tracking", "Basic Accounting (Tally/Zoho Books)", "Integrated ERP (SAP/Microsoft)", "Custom Hatchery Tech Solution"], "Excel-based");
+  addCheckbox_(form, "ERP Pain Points (Select any)", true, 
+               ["Inventory Mismatch","Production Delays","Manual Data Entry Errors","Vendor Payment Delays","Inaccurate Yield Forecasting"], "Manual Data Entry");
+
+  addCheckbox_(form, "CRM & Sales Automation Goals", true, 
+               ["Automated Lead Capture from WhatsApp","Dealer Performance Tracking","Sales Pipeline Visualization","Automated Follow-up Reminders","Revenue Leak Identification"], "Dealer Performance");
+
+  addCheckbox_(form, "AI Chatbot Use Cases", true, 
+               ["24/7 Dealer FAQ Support","Scientific Advisory for Farmers (Automated)","Multilingual Query Handling (Tamil/Telugu)","Lead Qualification & Booking"], "Scientific Advisory");
+
+  // ---------- 11. Operational & Quality (Process Trust) ----------
+  addPageBreak_(form, "11. Operational & Quality Inputs", "Scientific proof systems.");
+
+  addMCQ_(form, "Do you have in-house lab testing?", true, ["Yes","No"], "Yes");
+  addDropdown_(form, "Disease Testing Frequency", true, ["Every Batch","Weekly","Monthly","Only on specific request"], "Every Batch");
+  addCheckbox_(form, "Certifications Held/Goal", true, ["SPF Broodstock","BAP","ISO","MPEDA Registered","None"], "MPEDA Registered");
+  addParagraph_(form, "Describe your Lab Infrastructure briefly", false, "e.g., PCR lab, water quality testing unit");
+
+  // ---------- 12. Testimonials Gate (BRANCHING FIX) ----------
+  const testimonialGate = addPageBreak_(form, "12. Testimonials Status Gate", "Proof assets availability.");
+  const tQ = form.addMultipleChoiceItem().setTitle("Do you have farmer testimonials?").setRequired(true);
+
+  // ---------- 13. Testimonials Content ----------
+  const testimonialContent = addPageBreak_(form, "13. Testimonial Details", "Proof asset sources.");
+  addParagraph_(form, "Please share testimonial sources", false, "e.g., Farmer names, locations, yields");
+  addParagraph_(form, "Proof Photos/Videos available?", false, "Hatchery, Lab, Harvest photos, etc.");
+
+  // ---------- 14. Investor Readiness ----------
+  const investorSection = addPageBreak_(form, "14. Investor Readiness", "For corporate/investor deck narrative.");
+  addDropdown_(form, "Last 3 Years Revenue (Approximate)", true, ["< ₹2 Cr","₹2–10 Cr","₹10–25 Cr","₹25 Cr+"], "₹2–10 Cr");
+  addDropdown_(form, "EBITDA Margin Range (Approx)", true, ["<10%","10–20%","20–30%","30%+"], "20–30%");
+  addCheckbox_(form, "Are you seeking:", true, ["Expansion Capital","Working Capital","Strategic Partner","Not Seeking Funding"], "Not Seeking Funding");
+  addMCQ_(form, "Growth Funding Timeline", true, ["Immediate (0–6 mo)","6–12 months","1–2 years","Not Applicable"], "Not Applicable");
+
+  // ---------- 14. Execution Timeline & Budget ----------
+  addPageBreak_(form, "14. Execution Roadmap", "Budget and project priority.");
+  addDropdown_(form, "Project Budget Range", true, ["< ₹2 Lakhs","₹2–5 Lakhs","₹5–10 Lakhs","₹10+ Lakhs","Open to Proposal"], "₹5–10 Lakhs");
+  addDropdown_(form, "Expected Project Timeline", true, ["4 Weeks","8 Weeks","12 Weeks","Flexible"], "8 Weeks");
+
+  // ---------- 15. Final Submission ----------
+  addPageBreak_(form, "15. Final Approval", "Submit your discovery data.");
+  addMCQ_(form, "I confirm the above inputs are accurate.", true, ["Yes","No"], "Yes");
+
+  // --- LOGIC MAPPING ---
+  exportQ.setChoices([
+    exportQ.createChoice("Yes", exportContent),
+    exportQ.createChoice("No", strategicSection),
+    exportQ.createChoice("Planning within 12 months", exportContent)
+  ]);
+
+  tQ.setChoices([
+    tQ.createChoice("Yes", testimonialContent),
+    tQ.createChoice("No", investorSection)
+  ]);
+
+  return {
+    editUrl: form.getEditUrl(),
+    publicUrl: form.getPublishedUrl(),
+    responseSheetUrl: ss.getUrl()
+  };
+}
+
+
+
+
+
+
+/**
+ * Builds Proposal Engine sheet with formulas + formatting.
+ * Uses MATCH-based pulls (robust even if Form columns move).
+ */
+function buildProposalEngine_(ss) {
+  const formSheet = ss.getSheetByName(FORM_SHEET_NAME);
+  if (!formSheet) throw new Error(`Sheet "${FORM_SHEET_NAME}" not found. Make sure the form is linked correctly.`);
+
+  // Create or clear Proposal Engine
+  let engine = ss.getSheetByName(ENGINE_SHEET_NAME);
+  if (!engine) engine = ss.insertSheet(ENGINE_SHEET_NAME);
+  engine.clear();
+
+  // Headers
+  const headers = [
+    "RowID","Timestamp","Client_Legal_Name","Client_Brand_Name",
+    "Revenue_Input","Growth_Ambition_Input","Premium_Readiness_Input","Export_Status_Input",
+    "Budget_Input","Dealer_Portal_Input","Investor_Intent_Input",
+    "Geo_Coverage_Input","Lab_Testing_Input","Paid_Ads_Input",
+    "Score_Revenue","Score_Growth","Score_Premium","Score_Export","Score_Budget","Score_DealerPortal","Score_Investor",
+    "Total_Score","Tier","Recommended_Package","Investment_Range","Timeline",
+    "Executive_Diagnosis","Strategic_Focus","ROI_Narrative","Risk_Summary","Scope_Block",
+    "Proposal Doc URL","Proposal PDF URL","Score","Tier(out)"
+  ];
+  engine.getRange(1,1,1,headers.length).setValues([headers]);
+  engine.setFrozenRows(1);
+
+  // Pre-fill formulas for up to 500 rows
+  const MAX_ROWS = 500;
+  const endRow = 1 + MAX_ROWS;
+
+  // Helper: MATCH-based pull function (SAFE)
+  const getFormSheet = (ss) => {
+    return ss.getSheetByName(FORM_SHEET_NAME) || ss.getSheets().find(s => s.getFormUrl() != null);
+  };
+  const actualFormSheet = getFormSheet(ss);
+  const actualFormSheetName = actualFormSheet ? actualFormSheet.getName() : FORM_SHEET_NAME;
+
+  const pull = (questionTitle) =>
+    `IFERROR(INDEX('${actualFormSheetName}'!A:ZZ, ROW(), MATCH("${questionTitle}", '${actualFormSheetName}'!1:1, 0)), "")`;
+
+
+  // Basic columns
+  engine.getRange("A2:A" + endRow).setFormulaR1C1("=ROW()-1");
+  engine.getRange("B2:B" + endRow).setFormula(`=IFERROR(INDEX('${FORM_SHEET_NAME}'!A:A, ROW()), "")`);
+
+  engine.getRange("C2:C" + endRow).setFormula(`=${pull("Legal Entity Name")}`);
+  engine.getRange("D2:D" + endRow).setFormula(`=${pull("Brand Name (if different from legal entity)")}`);
+
+  engine.getRange("E2:E" + endRow).setFormula(`=${pull("Last 3 Years Revenue (Approximate)")}`);
+  engine.getRange("F2:F" + endRow).setFormula(`=${pull("What is your 3-year growth ambition?")}`);
+  engine.getRange("G2:G" + endRow).setFormula(`=${pull("Are you open to repositioning as a Premium Scientific Brand?")}`);
+  engine.getRange("H2:H" + endRow).setFormula(`=${pull("Are you currently exporting?")}`);
+
+  engine.getRange("I2:I" + endRow).setFormula(`=${pull("Project Budget Range")}`);
+  engine.getRange("J2:J" + endRow).setFormula(`=${pull("Do you require Dealer Login Portal?")}`);
+  engine.getRange("K2:K" + endRow).setFormula(`=${pull("Are you seeking:")}`);
+  engine.getRange("L2:L" + endRow).setFormula(`=${pull("Current Geographic Coverage")}`);
+  engine.getRange("M2:M" + endRow).setFormula(`=${pull("Do you have in-house lab testing?")}`);
+  engine.getRange("N2:N" + endRow).setFormula(`=${pull("Are you running paid ads?")}`);
+
+  // Scoring columns
+  engine.getRange("O2:O" + endRow).setFormula(
+    `=IF(LOWER(E2)="","",IF(REGEXMATCH(LOWER(E2),"25"),20,IF(REGEXMATCH(LOWER(E2),"10"),15,IF(REGEXMATCH(LOWER(E2),"2"),10,5))))`
+  );
+  engine.getRange("P2:P" + endRow).setFormula(
+    `=IF(LOWER(F2)="","",IF(REGEXMATCH(LOWER(F2),"export|scale"),20,IF(REGEXMATCH(LOWER(F2),"national"),15,IF(REGEXMATCH(LOWER(F2),"regional"),10,5))))`
+  );
+  engine.getRange("Q2:Q" + endRow).setFormula(
+    `=IF(LOWER(G2)="","",IF(REGEXMATCH(LOWER(G2),"yes"),20,IF(REGEXMATCH(LOWER(G2),"open"),10,0)))`
+  );
+  engine.getRange("R2:R" + endRow).setFormula(
+    `=IF(LOWER(H2)="","",IF(REGEXMATCH(LOWER(H2),"yes"),15,IF(REGEXMATCH(LOWER(H2),"planning"),8,0)))`
+  );
+  engine.getRange("S2:S" + endRow).setFormula(
+    `=IF(LOWER(I2)="","",IF(REGEXMATCH(LOWER(I2),"10"),20,IF(REGEXMATCH(LOWER(I2),"5"),15,IF(REGEXMATCH(LOWER(I2),"2"),10,5))))`
+  );
+  engine.getRange("T2:T" + endRow).setFormula(`=IF(LOWER(J2)="","",IF(REGEXMATCH(LOWER(J2),"yes"),10,0))`);
+  engine.getRange("U2:U" + endRow).setFormula(`=IF(LOWER(K2)="","",IF(REGEXMATCH(LOWER(K2),"expansion|partner|working"),10,0))`);
+
+  // Total Score
+  engine.getRange("V2:V" + endRow).setFormula(`=IF(O2="","",MIN(100,ROUND(SUM(O2:U2),0)))`);
+
+  // Tier
+  engine.getRange("W2:W" + endRow).setFormula(
+    `=IF(V2="","",IF(V2<=40,"Bronze",IF(V2<=60,"Silver",IF(V2<=80,"Gold","Enterprise"))))`
+  );
+
+  // Package, Investment, Timeline
+  engine.getRange("X2:X" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze","Brand Foundation Package",IF(W2="Silver","Growth Acceleration Package",IF(W2="Gold","Premium Market Expansion Package","Enterprise Transformation Program"))))`
+  );
+  engine.getRange("Y2:Y" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze","₹2.5L – ₹4L",IF(W2="Silver","₹5L – ₹9L",IF(W2="Gold","₹10L – ₹18L","₹20L – ₹35L+"))))`
+  );
+  engine.getRange("Z2:Z" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze","4–6 Weeks",IF(W2="Silver","6–8 Weeks",IF(W2="Gold","8–12 Weeks","12–16 Weeks"))))`
+  );
+
+  // Narratives
+  engine.getRange("AA2:AA" + endRow).setFormula(
+    `=IF(W2="","", "Based on your submitted inputs, your organization is classified as "&W2&" (Score: "&V2&"/100). This indicates an opportunity to strengthen trust signals (scientific credibility, packaging assurance, and digital presence) to win larger buyers, protect pricing power, and improve conversion across distributors/export channels.")`
+  );
+  engine.getRange("AB2:AB" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze","Credibility foundation + consistent identity across buyer touchpoints.",IF(W2="Silver","Digital acceleration + premium identity to improve lead flow and dealer conversion.",IF(W2="Gold","Premium repositioning + export readiness narrative + investor/large buyer persuasion.","Category leadership + scalable GTM system + institutional-grade investor/export positioning."))))`
+  );
+  engine.getRange("AC2:AC" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze","Expected outcome: improved credibility, faster dealer trust, and cleaner buyer conversations.",IF(W2="Silver","Expected outcome: 8–12% lead lift with stronger conversion and reduced price pressure.",IF(W2="Gold","Expected outcome: 10–18% pricing power and access to larger buyer segments.","Expected outcome: enterprise-grade growth readiness with measurable valuation and channel expansion impact."))))`
+  );
+  engine.getRange("AD2:AD" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze","Risk: commodity perception persists. Mitigation: crisp premium identity + strong brochure + credible website.",IF(W2="Silver","Risk: inconsistent brand execution across channels. Mitigation: guidelines + templates + approvals.",IF(W2="Gold","Risk: premium claims without proof system. Mitigation: proof assets + batch reporting + compliance narrative.","Risk: scale complexity (channels, governance). Mitigation: phased roadmap + steering committee cadence."))))`
+  );
+  engine.getRange("AE2:AE" + endRow).setFormula(
+    `=IF(W2="","",IF(W2="Bronze",
+"• Logo refinement (premium aquaculture feel)"&CHAR(10)&"• Brand mini-kit (colors + fonts + usage basics)"&CHAR(10)&"• Brochure (digital PDF) + visiting card + letterhead"&CHAR(10)&"• Website (basic credibility site + lead form + WhatsApp)",
+IF(W2="Silver",
+"• Full brand guidelines (color, typography, visual language, tone)"&CHAR(10)&"• Packaging design (PL transport bag branding + anti-counterfeit cues)"&CHAR(10)&"• Website (SEO-ready + structured pages + lead capture)"&CHAR(10)&"• Social media templates + Sales kit v1",
+IF(W2="Gold",
+"• Brand repositioning for premium scientific credibility"&CHAR(10)&"• Packaging system upgrade + batch traceability concept (QR optional)"&CHAR(10)&"• Corporate profile deck (investors + large buyers)"&CHAR(10)&"• Website + SEO + lead-gen landing pages + content strategy"&CHAR(10)&"• Distributor/dealer enablement kit",
+"• Category leadership positioning (global benchmark-aligned)"&CHAR(10)&"• Investor readiness program (deck + data room checklist + narrative)"&CHAR(10)&"• Export GTM strategy (markets, claims, compliance positioning, proof system)"&CHAR(10)&"• Digital trust infrastructure (batch reports, dealer portal blueprint, CRM-ready leads)"&CHAR(10)&"• 12-month growth roadmap + governance + monthly advisory retainer option"
+))))`
+  );
+
+  // Visual polishing
+  engine.autoResizeColumns(1, headers.length);
+  engine.setColumnWidths(27, 5, 420); // widen AA-AE
+  engine.getRange("AA2:AE" + endRow).setWrap(true);
+
+  applyConditionalFormatting_(engine, endRow);
+}
+
+/**
+ * Conditional formatting rules for tiers + hot leads.
+ */
+function applyConditionalFormatting_(sheet, endRow) {
+  const rules = [];
+  const tierRange = sheet.getRange(`W2:W${endRow}`);
+
+  rules.push(SpreadsheetApp.newConditionalFormatRule()
+    .whenTextEqualTo("Bronze").setBackground("#eeeeee").setRanges([tierRange]).build());
+  rules.push(SpreadsheetApp.newConditionalFormatRule()
+    .whenTextEqualTo("Silver").setBackground("#dbeafe").setRanges([tierRange]).build());
+  rules.push(SpreadsheetApp.newConditionalFormatRule()
+    .whenTextEqualTo("Gold").setBackground("#fef9c3").setRanges([tierRange]).build());
+  rules.push(SpreadsheetApp.newConditionalFormatRule()
+    .whenTextEqualTo("Enterprise").setBackground("#fee2e2").setRanges([tierRange]).build());
+
+  // HOT lead highlight
+  const hotRange = sheet.getRange(`A2:AE${endRow}`);
+  rules.push(SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied(`=AND(OR($W2="Gold",$W2="Enterprise"), OR(REGEXMATCH(LOWER($I2),"₹5"), REGEXMATCH(LOWER($I2),"10")))`)
+    .setBackground("#dcfce7")
+    .setRanges([hotRange])
+    .build());
+
+  sheet.setConditionalFormatRules(rules);
+}
+
+//////////////////// MENU + PROPOSAL GENERATOR ////////////////////
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("TangentCloud")
+    .addItem("Generate proposal for selected row", "generateProposalForSelectedRow")
+    .addItem("Generate proposal for latest response", "generateProposalForLatestResponse")
+    .addToUi();
+}
+
+function generateProposalForSelectedRow() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const engine = ss.getSheetByName(ENGINE_SHEET_NAME);
+  const active = ss.getActiveSheet();
+
+  if (!engine || active.getName() !== ENGINE_SHEET_NAME) {
+    SpreadsheetApp.getUi().alert(`Please select a row inside "${ENGINE_SHEET_NAME}" sheet.`);
+    return;
+  }
+  const row = active.getActiveRange().getRow();
+  if (row < 2) {
+    SpreadsheetApp.getUi().alert("Please select a data row (row 2 or later).");
+    return;
+  }
+  generateProposalFromRow_(ss, row);
+}
+
+function generateProposalForLatestResponse() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const formSheet = ss.getSheetByName(FORM_SHEET_NAME);
+  const lastRow = formSheet.getLastRow();
+  if (lastRow < 2) throw new Error("No form responses found.");
+  generateProposalFromRow_(ss, lastRow);
+}
+
+function generateProposalFromRow_(ss, row) {
+  const formSheet = ss.getSheetByName(FORM_SHEET_NAME);
+  const engine = ss.getSheetByName(ENGINE_SHEET_NAME);
+
+  const headers = formSheet.getRange(1, 1, 1, formSheet.getLastColumn()).getValues()[0];
+  const values = formSheet.getRange(row, 1, 1, formSheet.getLastColumn()).getValues()[0];
+  const data = mapRowToObject_(headers, values);
+
+  const score = computeScore_(data);
+  const tier = computeTier_(score);
+  const rec = computeRecommendation_(tier);
+
+  const placeholderMap = buildPlaceholderMap_(data, score, tier, rec);
+
+  const folder = DriveApp.getFolderById(OUTPUT_FOLDER_ID);
+  const clientName = safeText_(placeholderMap["{{Client_Brand_Name}}"] || "Client");
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+
+  const docFile = DriveApp.getFileById(TEMPLATE_DOC_ID).makeCopy(`Proposal - ${clientName} - ${today}`, folder);
+  const doc = DocumentApp.openById(docFile.getId());
+  const body = doc.getBody();
+
+  Object.keys(placeholderMap).forEach(ph => body.replaceText(escapeForRegex_(ph), String(placeholderMap[ph] ?? "")));
+  doc.saveAndClose();
+
+  const pdfBlob = docFile.getBlob().getAs(MimeType.PDF);
+  const pdfFile = folder.createFile(pdfBlob).setName(`Proposal - ${clientName} - ${today}.pdf`);
+
+  writeBackToEngine_(engine, row, docFile.getUrl(), pdfFile.getUrl(), score, tier);
+
+  if (SEND_EMAIL && EMAIL_TO) {
+    MailApp.sendEmail({
+      to: EMAIL_TO,
+      subject: `Proposal Generated: ${clientName} (${tier})`,
+      htmlBody: `<p>Proposal generated.</p>
+                 <p><b>Client:</b> ${clientName}<br/>
+                 <b>Tier:</b> ${tier}<br/>
+                 <b>Score:</b> ${score}</p>
+                 <p><a href="${docFile.getUrl()}">Google Doc</a><br/>
+                 <a href="${pdfFile.getUrl()}">PDF</a></p>`,
+      attachments: [pdfBlob]
+    });
+  }
+}
+
+function writeBackToEngine_(engine, row, docUrl, pdfUrl, score, tier) {
+  const headers = engine.getRange(1, 1, 1, engine.getLastColumn()).getValues()[0];
+  const colIndex = {};
+  headers.forEach((h, i) => colIndex[String(h).trim()] = i + 1);
+
+  const need = ["Proposal Doc URL","Proposal PDF URL","Score","Tier(out)"];
+  let lastCol = engine.getLastColumn();
+  need.forEach(name => {
+    if (!colIndex[name]) {
+      lastCol += 1;
+      engine.getRange(1, lastCol).setValue(name);
+      colIndex[name] = lastCol;
+    }
+  });
+
+  engine.getRange(row, colIndex["Proposal Doc URL"]).setValue(docUrl);
+  engine.getRange(row, colIndex["Proposal PDF URL"]).setValue(pdfUrl);
+  engine.getRange(row, colIndex["Score"]).setValue(score);
+  engine.getRange(row, colIndex["Tier(out)"]).setValue(tier);
+}
+
+//////////////////// SCORING + PLACEHOLDERS ////////////////////
+
+function mapRowToObject_(headers, values) {
+  const obj = {};
+  headers.forEach((h, i) => obj[String(h).trim()] = values[i]);
+  return obj;
+}
+
+function computeScore_(d) {
+  let score = 0;
+  const revenue = String(d["Last 3 Years Revenue (Approximate)"] || "").toLowerCase();
+  const growth = String(d["What is your 3-year growth ambition?"] || "").toLowerCase();
+  const premium = String(d["Are you open to repositioning as a Premium Scientific Brand?"] || "").toLowerCase();
+  const exportStatus = String(d["Are you currently exporting?"] || "").toLowerCase();
+  const budget = String(d["Project Budget Range"] || "").toLowerCase();
+  const dealerPortal = String(d["Do you require Dealer Login Portal?"] || "").toLowerCase();
+  const investor = String(d["Are you seeking:"] || "").toLowerCase();
+
+  score += revenue.includes("25") ? 20 : revenue.includes("10") ? 15 : revenue.includes("2") ? 10 : 5;
+  score += (growth.includes("export") || growth.includes("scale")) ? 20 : growth.includes("national") ? 15 : growth.includes("regional") ? 10 : 5;
+  score += premium.includes("yes") ? 20 : premium.includes("open") ? 10 : 0;
+  score += exportStatus.includes("yes") ? 15 : exportStatus.includes("planning") ? 8 : 0;
+  score += budget.includes("10") ? 20 : budget.includes("5") ? 15 : budget.includes("2") ? 10 : 5;
+  score += dealerPortal.includes("yes") ? 10 : 0;
+  score += (investor.includes("expansion") || investor.includes("partner") || investor.includes("working")) ? 10 : 0;
+
+  return Math.min(100, Math.round(score));
+}
+
+function computeTier_(score) {
+  if (score <= 40) return "Bronze";
+  if (score <= 60) return "Silver";
+  if (score <= 80) return "Gold";
+  return "Enterprise";
+}
+
+function computeRecommendation_(tier) {
+  const map = {
+    "Bronze": { package: "Brand Foundation Package", investment: "₹2.5L – ₹4L", timeline: "4–6 Weeks" },
+    "Silver": { package: "Growth Acceleration Package", investment: "₹5L – ₹9L", timeline: "6–8 Weeks" },
+    "Gold": { package: "Premium Market Expansion Package", investment: "₹10L – ₹18L", timeline: "8–12 Weeks" },
+    "Enterprise": { package: "Enterprise Transformation Program", investment: "₹20L – ₹35L+", timeline: "12–16 Weeks" }
+  };
+
+  const scopeBlocks = {
+    "Bronze": ["Logo refinement (premium aquaculture feel)","Brand mini-kit (colors + fonts + usage basics)","Brochure (digital PDF) + visiting card + letterhead","Website (basic credibility site + lead form + WhatsApp)"],
+    "Silver": ["Full brand guidelines (color, typography, visual language, tone)","Packaging design (PL transport bag branding + anti-counterfeit cues)","Website (SEO-ready + structured pages + lead capture)","Social media templates + Sales kit v1"],
+    "Gold": ["Brand repositioning for premium scientific credibility","Packaging system upgrade + batch traceability concept (QR optional)","Corporate profile deck (investors + large buyers)","Website + SEO + lead-gen landing pages + content strategy","Distributor/dealer enablement kit"],
+    "Enterprise": ["Category leadership positioning (global benchmark-aligned)","Investor readiness program (deck + data room checklist + narrative)","Export GTM strategy (markets, claims, compliance positioning, proof system)","Digital trust infrastructure (batch reports, dealer portal blueprint, CRM-ready leads)","12-month growth roadmap + governance + monthly advisory retainer option"]
+  };
+
+  return { ...map[tier], scopeBlock: "• " + scopeBlocks[tier].join("\n• ") };
+}
+
+function buildPlaceholderMap_(d, score, tier, rec) {
+  const clientBrand = d["Brand Name (if different)"] || d["Legal Entity Name"] || "";
+  const clientLegal = d["Legal Entity Name"] || "";
+
+  // Strategy Mapping
+  const missionary = d["What is your hatchery’s mission?"] || "Not specified";
+  const capacity = d["Annual PL Production Capacity"] || "Not specified";
+  const erpIssues = d["ERP Pain Points (Select any)"] || "General process manualization";
+  const crmGoals = d["CRM & Sales Automation Goals"] || "Revenue leak prevention";
+  const aiUses = d["AI Chatbot Use Cases"] || "24/7 technical advisory";
+
+  const execDiagnosis =
+    `Based on your submitted inputs, your organization is classified as ${tier} (Score: ${score}/100). ` +
+    `This indicates a major opportunity to strengthen your ${d["Which Brand Pillars best describe you?"] || "identity"} ` +
+    `to attract larger buyers and eliminate core revenue leaks in your ${erpIssues} processes.`;
+
+  return {
+    "{{Client_Brand_Name}}": String(clientBrand),
+    "{{Client_Legal_Name}}": String(clientLegal),
+    "{{Hatchery_Mission}}": missionary,
+    "{{PL_Capacity}}": capacity,
+    "{{ERP_Pain_Points}}": String(erpIssues),
+    "{{CRM_Goals}}": String(crmGoals),
+    "{{AI_Chatbot_Uses}}": String(aiUses),
+    "{{Proposal_Date}}": Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd MMM yyyy"),
+    "{{Tier}}": tier,
+    "{{Recommended_Package}}": rec.package,
+    "{{Investment_Range}}": rec.investment,
+    "{{Timeline}}": rec.timeline,
+    "{{Executive_Diagnosis}}": execDiagnosis,
+    "{{Strategic_Focus}}": d["Price Positioning"] || "Premium category elevation",
+    "{{Scope_Block}}": rec.scopeBlock
+  };
+}
+
+
+//////////////////// UTIL ////////////////////
+
+function safeText_(s) {
+  return String(s).replace(/[\/\\\:\*\?\"\<\>\|]/g, " ").trim();
+}
+function escapeForRegex_(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+//////////////////// Form Helper Builders ////////////////////
+
+function addSection_(form, title, desc) { return form.addPageBreakItem().setTitle(title).setHelpText(desc || ""); }
+function addPageBreak_(form, title, desc) { return form.addPageBreakItem().setTitle(title).setHelpText(desc || ""); }
+function addShort_(form, title, required, example) {
+  const item = form.addTextItem().setTitle(title).setRequired(!!required);
+  if (example) item.setHelpText("Example: " + example);
+  return item;
+}
+function addParagraph_(form, title, required, example) {
+  const item = form.addParagraphTextItem().setTitle(title).setRequired(!!required);
+  if (example) item.setHelpText("Example: " + example);
+  return item;
+}
+function addMCQ_(form, title, required, options, example) {
+  const item = form.addMultipleChoiceItem().setTitle(title).setRequired(!!required);
+  item.setChoices(options.map(o => item.createChoice(o)));
+  if (example) item.setHelpText("Example: " + example);
+  return item;
+}
+function addDropdown_(form, title, required, options, example) {
+  const item = form.addListItem().setTitle(title).setRequired(!!required);
+  item.setChoices(options.map(o => item.createChoice(o)));
+  if (example) item.setHelpText("Example: " + example);
+  return item;
+}
+function addCheckbox_(form, title, required, options, example) {
+  const item = form.addCheckboxItem().setTitle(title).setRequired(!!required);
+  item.setChoices(options.map(o => item.createChoice(o)));
+  if (example) item.setHelpText("Example: " + example);
+  return item;
+}
+
+/**
+ * ALTERNATE SOLUTION: Direct Injection
+ * This bypasses the Form API and writes data directly to your Sheet.
+ * NO MORE "Invalid Data" or "Required Field" errors.
+ */
+function runSyntheticTests() {
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    const savedUrl = PropertiesService.getScriptProperties().getProperty('LAST_SS_URL');
+    if (savedUrl) ss = SpreadsheetApp.openByUrl(savedUrl);
+  }
+
+  if (!ss) {
+    Logger.log("ERROR: No spreadsheet found. Please run 'setupEverything_Once' first.");
+    return;
+  }
+
+  const responseSheet = ss.getSheetByName(FORM_SHEET_NAME) || ss.getSheets()[0];
+  Logger.log("Targeting Sheet: " + responseSheet.getName());
+
+  // If the sheet is empty (only 1 column or no data), let's pre-fill the headers
+  if (responseSheet.getLastColumn() <= 1) {
+    const defaultHeaders = [
+      "Timestamp", "Email Address", "Legal Entity Name", "Brand Name (if different from legal entity)",
+      "Last 3 Years Revenue (Approximate)", "What is your 3-year growth ambition?",
+      "Are you currently exporting?", "Project Budget Range", "Are you open to repositioning as a Premium Scientific Brand?",
+      "Do you require Dealer Login Portal?", "Are you seeking:"
+    ];
+    responseSheet.getRange(1, 1, 1, defaultHeaders.length).setValues([defaultHeaders]);
+    Logger.log("   [!] Sheet was empty. Injected default headers for testing.");
+  }
+
+  const headers = responseSheet.getRange(1, 1, 1, responseSheet.getLastColumn()).getValues()[0];
+  const personas = [
+    { name: "Startup Steve", revenue: "< ₹2 Cr", growth: "Regional expansion", budget: "< ₹2 Lakhs", exporting: "No", premium: "No" },
+    { name: "Sales Sally", revenue: "₹2–10 Cr", growth: "National scale", budget: "₹5–10 Lakhs", exporting: "No", premium: "Yes" },
+    { name: "Marketing Mark", revenue: "₹10–25 Cr", growth: "Brand leadership", budget: "₹10 Lakhs+", exporting: "Planning within 12 months", premium: "Yes" },
+    { name: "CEO Chandra", revenue: "₹25 Cr+", growth: "Global dominance", budget: "Open to Proposal", exporting: "Yes", premium: "Yes" }
+  ];
+
+  personas.forEach(p => {
+    let newRow = new Array(headers.length).fill("");
+    headers.forEach((header, i) => {
+      const h = String(header).toLowerCase();
+      if (h.includes("timestamp")) newRow[i] = new Date();
+      else if (h.includes("brand name") || h.includes("legal entity")) newRow[i] = p.name;
+      else if (h.includes("revenue")) newRow[i] = p.revenue;
+      else if (h.includes("growth ambition")) newRow[i] = p.growth;
+      else if (h.includes("budget")) newRow[i] = p.budget;
+      else if (h.includes("exporting")) newRow[i] = p.exporting;
+      else if (h.includes("premium")) newRow[i] = p.premium;
+      else if (h.includes("email")) newRow[i] = p.name.toLowerCase().replace(" ", "") + "@example.com";
+    });
+    responseSheet.appendRow(newRow);
+    Logger.log("   [✓] Injected Persona: " + p.name);
+  });
+
+  Logger.log("SUCCESS: 4 personas injected. Spreadsheet URL: " + ss.getUrl());
+}
